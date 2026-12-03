@@ -2,6 +2,7 @@
   import RecordMark from '#lib/components/ui/record-mark.svelte';
   import type { RecordMark as RecordMarkValue } from '#lib/types/records.js';
   import { LAYOUT } from '#lib/constants/layout.js';
+  import { LIFTS, liftTone, type Lift } from '#lib/constants/lift.js';
   import Select from '#lib/components/ui/select.svelte';
   import { useI18n } from '#lib/i18n/index.js';
   import { useWeightUnit } from '#lib/state/weight-unit.svelte.js';
@@ -9,7 +10,7 @@
   import type { PageData } from './$types';
   import type { AthleteCompetitionSummary } from '#lib/types/athlete.js';
   import type { Attempt } from '#lib/types/competition.js';
-  import type { Gender } from '#lib/types/enums.js';
+  import { asRankingMetric, type Gender, type RankingMetric } from '#lib/types/enums.js';
   import { ATHLETE_STATUS_LABEL, athleteStatusTitle } from '#lib/constants/athlete-status.js';
   import {
     MetricCard,
@@ -32,19 +33,23 @@
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { athleteFilters } from '#lib/utils/athlete-filters.js';
   import {
     competitionFocusQuery,
+    meetTotals,
     movementMetric,
-    type ProgressMetric,
   } from '#lib/utils/athlete-progress.js';
   import { rankingsHref } from '#lib/state/rankings-return.svelte.js';
   import { SvelteURLSearchParams } from 'svelte/reactivity';
   import { RANKING_SORTS } from '#lib/constants/ranking.js';
-  import { formatDate, formatAthleteName, countryName, countryPath } from '#lib/utils/index.js';
+  import {
+    formatDate,
+    formatAthleteName,
+    countryName,
+    rankingsCountryHref,
+  } from '#lib/utils/index.js';
   import Seo from '#lib/components/seo.svelte';
   import AthleteProgress from '#lib/components/athlete-progress.svelte';
-  import AthleteBalance from '#lib/components/athlete-balance.svelte';
+  import AthleteBalance, { balanceComparable } from '#lib/components/athlete-balance.svelte';
   import AthleteNeighbors from '#lib/components/athlete-neighbors.svelte';
   import { absolute, athleteLd, athleteTitle, breadcrumbLd } from '#lib/seo/index.js';
   import {
@@ -54,7 +59,6 @@
     STATUS_FLAG,
     NO_VALUE,
     NO_RESULT,
-    TEXT_CELL,
   } from '#lib/constants/table.js';
   import { TEXT } from '#lib/constants/typography.js';
 
@@ -64,17 +68,8 @@
   let { data }: { data: PageData } = $props();
   const { athlete } = $derived(data);
   const showsDivision = $derived(athlete.competitions.some((c) => c.division));
-  const showsProgress = $derived(athlete.total_competitions > 1);
-  const showsBalance = $derived(Boolean(athlete.lift_balance));
-
-  const LIFTS = [
-    { key: 'muscleup', code: 'M', movement: 'Muscle-up', label: 'Muscle Up' },
-    { key: 'pullup', code: 'P', movement: 'Pull-up', label: 'Pull Up' },
-    { key: 'dips', code: 'D', movement: 'Dips', label: 'Dips' },
-    { key: 'squat', code: 'S', movement: 'Squat', label: 'Squat' },
-  ] as const;
-
-  type Lift = (typeof LIFTS)[number];
+  const meets = $derived(meetTotals(athlete.competitions));
+  const balance = $derived(balanceComparable(athlete.lift_balance) ? athlete.lift_balance : null);
 
   // Without an event code, recorded lifts are the only evidence of contested movements.
   function contestedBy(competition: AthleteCompetitionSummary, lift: Lift): boolean {
@@ -142,18 +137,12 @@
     athlete.best_total && athlete.best_ris ? 'md:col-span-2' : 'col-span-2 md:col-span-4'
   );
 
-  const filters = $derived(athleteFilters(page.url.searchParams));
-  const selectedMetric = $derived(filters.ranking);
+  const selectedMetric = $derived(asRankingMetric(page.url.searchParams.get('ranking')) ?? 'ris');
 
-  function updateFilter(key: 'ranking' | 'performance', value: string) {
+  function updateRanking(value: string) {
     const params = new SvelteURLSearchParams(page.url.search);
-    const defaults = {
-      ranking: 'ris',
-      performance: 'total',
-    };
-    params.delete('event');
-    if (value === defaults[key]) params.delete(key);
-    else params.set(key, value);
+    if (value === 'ris') params.delete('ranking');
+    else params.set('ranking', value);
     const query = params.toString();
 
     return goto(
@@ -177,7 +166,7 @@
         }
   );
 
-  function competitionHref(slug: string, metric: ProgressMetric) {
+  function competitionHref(slug: string, metric: RankingMetric) {
     const query = competitionFocusQuery(metric, athlete.slug);
     return i18n.href(resolve(`competitions/${slug}?${query}`));
   }
@@ -207,7 +196,7 @@
         ? [
             {
               name: countryName(athlete.country, 'en'),
-              path: countryPath(athlete.country),
+              path: rankingsCountryHref(athlete.country),
             },
           ]
         : []),
@@ -224,7 +213,7 @@
         ? [
             {
               label: countryName(athlete.country, i18n.locale),
-              href: countryPath(athlete.country),
+              href: rankingsCountryHref(athlete.country),
             },
           ]
         : []),
@@ -317,7 +306,7 @@
           <Select
             name="ranking"
             value={selectedMetric}
-            onchange={(event) => updateFilter('ranking', event.currentTarget.value)}
+            onchange={(event) => updateRanking(event.currentTarget.value)}
             class="px-3 py-1.5"
           >
             {#each RANKING_SORTS as metric (metric.value)}
@@ -408,7 +397,9 @@
             record={pr.record}
             href={competitionHref(pr.competition_slug, movementMetric(pr.movement_name))}
           >
-            <span class={TEXT.cardFigure}>{weights.format(pr.max_weight, i18n.locale)}</span>
+            <span class={TEXT.cardFigure} style:color={liftTone(pr.movement_name)}>
+              {weights.format(pr.max_weight, i18n.locale)}
+            </span>
             <span class="font-mono text-meta text-secondary">{weights.unit}</span>
             {#snippet footer()}
               {@render competitionFooter(pr.competition_name, pr.date)}
@@ -427,25 +418,13 @@
     />
   {/key}
 
-  {#if showsProgress || showsBalance}
-    <div>
-      <Text as="h2" variant="heading" class="mb-3 text-ink">{i18n.t('Performance')}</Text>
-      <div class="grid items-stretch gap-tile lg:auto-rows-fr lg:grid-cols-2">
-        {#if showsProgress}
-          <AthleteProgress
-            athleteSlug={athlete.slug}
-            competitions={athlete.competitions}
-            metric={filters.performance}
-            onMetricChange={(value) => updateFilter('performance', value)}
-          />
-        {/if}
+  <div class="grid items-stretch gap-tile lg:auto-rows-fr lg:grid-cols-2">
+    <AthleteProgress athleteSlug={athlete.slug} {meets} />
 
-        {#if showsBalance}
-          <AthleteBalance balance={athlete.lift_balance} />
-        {/if}
-      </div>
-    </div>
-  {/if}
+    {#if balance}
+      <AthleteBalance {balance} />
+    {/if}
+  </div>
 
   <div class={LAYOUT.section}>
     <Text as="h2" variant="heading" class="mb-3 text-ink">{i18n.t('Competition history')}</Text>
@@ -461,6 +440,11 @@
             <RankHeader />
           </th>
           <th class="{TABLE_HEAD_CELL} text-secondary">{i18n.t('Competition')}</th>
+          <th class="{TABLE_HEAD_CELL} text-secondary">{i18n.t('Date')}</th>
+          <th class="{TABLE_HEAD_CELL} text-secondary">{i18n.t('Class')}</th>
+          {#if showsDivision}
+            <th class="{TABLE_HEAD_CELL} text-secondary">{i18n.t('Division')}</th>
+          {/if}
           <th class="{TABLE_HEAD_CELL} text-secondary">{i18n.t('Total')} ({weights.unit})</th>
           <th class="{TABLE_HEAD_CELL} text-secondary"><RisHeader /></th>
           {#each contested as lift (lift.key)}
@@ -474,11 +458,6 @@
               </span>
             </th>
           {/each}
-          <th class="{TABLE_HEAD_CELL} text-secondary">{i18n.t('Date')}</th>
-          <th class="{TABLE_HEAD_CELL} text-secondary">{i18n.t('Class')}</th>
-          {#if showsDivision}
-            <th class="{TABLE_HEAD_CELL} text-secondary">{i18n.t('Division')}</th>
-          {/if}
         {/snippet}
 
         {#snippet body(rows)}
@@ -499,11 +478,21 @@
               <td class={TABLE_CELL}>
                 <a
                   href={i18n.href(resolve(`competitions/${competition.competition_slug}`))}
-                  class="{TEXT_CELL.competition} text-ink underline hover:text-secondary focus:ring-2 focus:ring-focus focus:outline-none"
+                  title={competition.competition_name}
+                  class="block max-w-[9rem] truncate text-ink underline hover:text-secondary focus:ring-2 focus:ring-focus focus:outline-none sm:max-w-[12rem]"
                 >
                   {competition.competition_name}
                 </a>
               </td>
+              <td class="{TABLE_CELL} {CELL.data} whitespace-nowrap">
+                {formatDate(competition.competition_date, i18n.locale)}
+              </td>
+              <td class="{TABLE_CELL} {CELL.data} whitespace-nowrap">
+                {weights.weightClass(competition.category_name, i18n.locale) ?? NO_VALUE}
+              </td>
+              {#if showsDivision}
+                <td class="{TABLE_CELL} {CELL.data}">{competition.division || NO_VALUE}</td>
+              {/if}
 
               <td class="{TABLE_CELL} {CELL.counted} {FIGURE}">
                 {weights.format(competition.total, i18n.locale)}<RecordMark
@@ -523,6 +512,7 @@
                       {#each [1, 2, 3] as slot (slot)}
                         {@const attempt = cell.attempts.find((a) => a.attempt_number === slot)}
                         <span
+                          style:color={attempt?.is_successful ? lift.tone : undefined}
                           class="text-right {attempt && !attempt.is_successful
                             ? CELL.discounted
                             : CELL.data}"
@@ -559,21 +549,14 @@
                           {NO_RESULT}
                         </span>
                       {:else}
-                        {weights.format(cell.best, i18n.locale)}<RecordMark mark={cell.record} />
+                        <span style:color={lift.tone}>
+                          {weights.format(cell.best, i18n.locale)}
+                        </span><RecordMark mark={cell.record} />
                       {/if}
                     </span>
                   </span>
                 </td>
               {/each}
-              <td class="{TABLE_CELL} {CELL.data} whitespace-nowrap">
-                {formatDate(competition.competition_date, i18n.locale)}
-              </td>
-              <td class="{TABLE_CELL} {CELL.data} whitespace-nowrap">
-                {weights.category(competition.category_name, i18n.locale)}
-              </td>
-              {#if showsDivision}
-                <td class="{TABLE_CELL} {CELL.data}">{competition.division || NO_VALUE}</td>
-              {/if}
             </tr>
           {/each}
         {/snippet}

@@ -1,5 +1,4 @@
 use osl_domain::{CompetitionStatus, Gender, RecordLift, WeightClass};
-use uuid::Uuid;
 
 use crate::filter::Filters;
 
@@ -104,13 +103,11 @@ impl SortDirection {
 #[derive(Debug, Clone)]
 pub enum RankingBy {
     Sex(Gender),
-    CategoryGender(Gender),
     Country(String),
     Federation(String),
     Series(String),
     Class(WeightClass),
     Year(i32),
-    Competition(Uuid),
 }
 
 #[derive(Debug, Clone)]

@@ -27,6 +27,19 @@ pub enum RankingMetric {
     Ris,
 }
 
+impl From<RankingMovement> for RankingMetric {
+    fn from(movement: RankingMovement) -> Self {
+        match movement {
+            RankingMovement::Muscleup => Self::Muscleup,
+            RankingMovement::Pullup => Self::Pullup,
+            RankingMovement::Dips => Self::Dips,
+            RankingMovement::Squat => Self::Squat,
+            RankingMovement::Total => Self::Total,
+            RankingMovement::Ris => Self::Ris,
+        }
+    }
+}
+
 impl From<RankingMetric> for RankingMovement {
     fn from(metric: RankingMetric) -> Self {
         match metric {
@@ -47,7 +60,7 @@ pub struct GlobalRankingFilter {
     #[serde(flatten)]
     #[param(ignore)]
     pub pagination: crate::shared::dto::PaginationParams,
-    /// Gender. `MX` requires `competition_id`.
+    /// Athlete sex.
     pub gender: Option<RankedGender>,
     /// Athlete country (ISO 3166-1 alpha-2).
     #[param(example = "FR")]
@@ -73,20 +86,13 @@ pub struct GlobalRankingFilter {
     /// Weight class, such as `-80kg` or `+101kg`.
     #[param(example = "-80kg")]
     pub category: Option<String>,
-
     /// Competition year.
     pub year: Option<i32>,
-    /// Rank one competition. Otherwise each athlete appears once.
-    pub competition_id: Option<Uuid>,
 }
 
 impl GlobalRankingFilter {
     pub fn validate(&self) -> Result<(), String> {
         self.pagination.validate()?;
-        if self.gender == Some(RankedGender::Mx) && self.competition_id.is_none() {
-            return Err("MX requires competition_id; global rankings use athlete sex".into());
-        }
-
         if let Some(ref category) = self.category {
             WeightClass::from_str(category)?;
         }
@@ -107,13 +113,7 @@ impl GlobalRankingFilter {
     }
 
     pub fn filters(&self) -> Filters<RankingBy> {
-        let gender = self.gender.map(Gender::from).map(|gender| {
-            if self.competition_id.is_some() {
-                RankingBy::CategoryGender(gender)
-            } else {
-                RankingBy::Sex(gender)
-            }
-        });
+        let gender = self.gender.map(|gender| RankingBy::Sex(gender.into()));
         let class = self
             .category
             .as_deref()
@@ -126,7 +126,6 @@ impl GlobalRankingFilter {
             self.series.clone().map(RankingBy::Series),
             class.map(RankingBy::Class),
             self.year.map(RankingBy::Year),
-            self.competition_id.map(RankingBy::Competition),
         ]
         .into_iter()
         .flatten()
@@ -362,7 +361,7 @@ impl GlobalRankingEntry {
     }
 }
 
-fn decimal_to_f64(decimal: Decimal) -> f64 {
+pub(crate) fn decimal_to_f64(decimal: Decimal) -> f64 {
     decimal.to_string().parse().unwrap_or(0.0)
 }
 

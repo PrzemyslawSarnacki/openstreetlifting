@@ -34,6 +34,7 @@ end_date = "2023-10-01"
 city = "Cologne"
 country = "DE"
 status = "completed"
+rank_by = "total"
 
 [federation]
 name = "FinalRep"
@@ -51,11 +52,48 @@ name = "FinalRep"
 | `competition.city`        | The city, if known.                                                       |
 | `competition.region`      | The region or state, if known.                                            |
 | `competition.country`     | An ISO 3166-1 alpha-2 country code, such as `FR` or `DE`.                 |
-| `competition.scoring`     | `total` or `ris`; required for mixed contests.                            |
+| `competition.rank_by`     | Required. `total`, `ris` or `score`; see [Ranking](#ranking).             |
+| `competition.score_name`  | The organiser's score name, when a contest ranks by `score`.              |
+| `competition.divisions`   | Optional `rank_by` per division; see [Ranking](#ranking).                 |
 | `competition.status`      | See [Status](#status) below.                                              |
 | `federation.name`         | The federation's name, written consistently across competitions.          |
 | `federation.abbreviation` | Its abbreviation, if used.                                                |
 | `federation.country`      | Its ISO 3166-1 alpha-2 country code, if applicable.                       |
+
+### Ranking
+
+Each contest (one division, sex and weight class) is ordered by one metric:
+
+| `rank_by` | Metric                                                                   |
+| --------- | ------------------------------------------------------------------------ |
+| `total`   | `TotalKg`                                                                |
+| `ris`     | RIS. MPDS uses each athlete's own formula when its inputs are available. |
+| `score`   | `ReportedScore`, the organiser's own published score.                    |
+
+`rank_by` records how the organiser ranked the contest. Every competition
+declares it under `[competition]`. A division ranked another way overrides it;
+the key is the `Division` value from `entries.csv`:
+
+```toml
+[competition]
+rank_by = "ris"
+
+[competition.divisions.Open]
+rank_by = "total"
+```
+
+Use `score` when the organiser ranks by a formula of its own, such as AESL's
+All4 points. Copy each athlete's published score into `ReportedScore` and name
+it in `competition.score_name`, for example `score_name = "AESL All4 points"`.
+The results page shows the score under that name. When the organiser publishes
+places but not the score, leave `ReportedScore` empty. `ReportedScore` is only
+allowed in contests ranked by `score`.
+
+Each division key must match a `Division` in the entries. The competition page
+shows one results board per division.
+
+OSL never places athletes. The places come from `Place`, so a new RIS edition
+or a fix to OSL's scoring never moves them. See [Place](#place).
 
 ### Editions
 
@@ -99,13 +137,18 @@ Include at least one source link, archived file path, or description in `sources
 above `[competition]`, for both announcements and results. Include every source
 used to compile the results. Empty lists and blank references are rejected.
 
+A link must open for anyone without an account or a token. Link the public page,
+not an API endpoint, a signed or expiring file URL, or a page behind a login.
+When no public page exists, or a link has gone dead, write a short description
+instead, such as `FinalRep app`.
+
 ## entries.csv
 
 Each row records one athlete's results in one contest. Use kilograms for weights
 and a decimal point for fractions, such as `72.5`.
 
 ```csv
-Sex,FirstName,LastName,Disambiguation,Country,BodyweightKg,ReportedRis,TotalKg,Status,StatusReason,MuscleUp1Kg,MuscleUp2Kg,MuscleUp3Kg,BestMuscleUpKg,PullUp1Kg,PullUp2Kg,PullUp3Kg,BestPullUpKg,Dips1Kg,Dips2Kg,Dips3Kg,BestDipsKg,Squat1Kg,Squat2Kg,Squat3Kg,BestSquatKg
+Sex,FirstName,LastName,Disambiguation,Country,BodyweightKg,ReportedRis,TotalKg,Place,Status,StatusReason,MuscleUp1Kg,MuscleUp2Kg,MuscleUp3Kg,BestMuscleUpKg,PullUp1Kg,PullUp2Kg,PullUp3Kg,BestPullUpKg,Dips1Kg,Dips2Kg,Dips3Kg,BestDipsKg,Squat1Kg,Squat2Kg,Squat3Kg,BestSquatKg
 ```
 
 | Header                                                                | Presence                                                  |
@@ -113,8 +156,8 @@ Sex,FirstName,LastName,Disambiguation,Country,BodyweightKg,ReportedRis,TotalKg,S
 | `Division`                                                            | Optional; first column, when separate divisions are needed. |
 | `WeightClassKg`                                                       | Optional; after `Sex`, for competitions with weight classes. |
 | `FirstName`, `Disambiguation`, `StatusReason`                         | Optional; `prepare` restores them, keeping existing values. |
-| `NativeName`, `CategorySex`, `BodyweightSource`, `ReportedRisEdition` | Optional.                                                 |
-| All other base headers, including `TotalKg`                           | Required, even when their cells are empty.                |
+| `NativeName`, `CategorySex`, `BodyweightSource`, `ReportedRisEdition`, `ReportedScore` | Optional.                                |
+| All other base headers, including `TotalKg` and `Place`               | Required, even when their cells are empty.                |
 
 Keep the columns for every MPDS movement, leaving cells empty for movements
 outside the event. Unknown or misspelled headers are rejected.
@@ -138,8 +181,43 @@ outside the event. Unknown or misspelled headers are rejected.
 | `ReportedRisEdition` | The source's formula year, when established.                                     |
 | `Age`                | Optional. The athlete's age at the competition, if known.                        |
 | `TotalKg`            | Overall total from the source, or filled by `prepare` from a complete breakdown. |
+| `ReportedScore`      | The organiser's own score, in contests ranked by `score`.                        |
+| `Place`              | The place the organiser announced in the contest. See [Place](#place).           |
 | `Status`             | `competed`, `disqualified` or `no_show`. Empty means `competed`.                 |
 | `StatusReason`       | A short explanation for `disqualified` or `no_show`. Leave empty for `competed`. |
+
+### Place
+
+The place the organiser announced, copied from the source's results.
+
+- A whole number from `1` to `255`, within the contest (division, sex and
+  weight class).
+- Ties share a place and skip the next ones: `1, 2, 2, 4`.
+- Only `competed` athletes have a place. Leave it empty for `disqualified` and
+  `no_show`.
+- In a `completed` competition, every competed athlete with a result has a
+  place. A result is a `TotalKg` in a total contest, a `ReportedRis` or an MPDS
+  total and bodyweight in a RIS contest, and a `ReportedScore` or a `TotalKg`
+  in a score contest.
+- Places may stay empty while the competition is `live`.
+
+Every check fails the import:
+
+| Check                                                              |
+| ------------------------------------------------------------------ |
+| A result without a place in a `completed` competition              |
+| A place on a `disqualified` or `no_show` athlete                   |
+| A sequence that does not start at `1`, or a tie that does not skip |
+| A better place with a strictly lower metric                        |
+| A shared place between different metric values                     |
+
+The metric is `TotalKg` in a total contest, `ReportedRis` in a RIS contest and
+`ReportedScore` in a score contest.
+Equal values with different places pass, since organisers break ties by
+bodyweight, lot number or who reached the total first.
+
+When the source's places contradict its own totals or scores, the import fails.
+Ask the organiser, then correct the data from their answer.
 
 ### Names
 
@@ -157,12 +235,7 @@ starting at `1`.
 | `M` or `F`        | Must match `Sex`         |
 | `MX`              | Mixed contest            |
 
-Mixed contests need `scoring` under `[competition]`:
-
-| `scoring` | Ranking                                                                 |
-| --------- | ----------------------------------------------------------------------- |
-| `total`   | `TotalKg`                                                               |
-| `ris`     | RIS. MPDS uses each athlete's own formula when its inputs are available. |
+A mixed contest follows the [ranking](#ranking) rules like any other.
 
 ### WeightClassKg
 
@@ -238,24 +311,24 @@ Leave unknown values empty. The competition year alone does not establish
 - The former `Ris` header is rejected. Rename it to `ReportedRis`, preserving
   its values.
 
-### RIS for events shorter than MPDS
+### RIS for non-MPDS events
 
-Some competitions, such as FinalRep Underground 3L, rank athletes by a published
-RIS score across pull-up, dips and squat. Record the actual event as `PDS`.
+A non-MPDS event contests one, two or three movements. Some competitions, such
+as FinalRep Underground 3L, rank athletes by a published RIS score across
+pull-up, dips and squat. Record the actual event as `PDS`.
 
-For any supported event with one, two or three movements, RIS ranking requires:
+A non-MPDS event ranks by RIS only with:
 
-- `scoring = "ris"` under `[competition]`, supported by the organizer's rules.
-- No weight classes anywhere in the competition. Omit `WeightClassKg`; a meet
-  containing even one weight-classed contest is ineligible for shorter-event RIS.
-- The organizer's published score in `ReportedRis` for each athlete who receives
-  a RIS placing.
+- `rank_by = "ris"` under `[competition]`, supported by the organizer's rules.
+- No weight classes anywhere in the competition. Omit `WeightClassKg`; one
+  weight-classed contest makes the whole meet ineligible.
+- The organizer's published score in `ReportedRis` for each athlete with a RIS.
 
 For a mixed contest, retain each athlete's `Sex` and set `CategorySex=MX`.
 
-A missing score produces a warning and leaves that athlete without a RIS
-placing, even when total and bodyweight are known. OSL does not verify a
-shorter-event score against the MPDS formula or recover bodyweight from it.
+A missing score produces a warning and leaves that athlete without a RIS, even
+when total and bodyweight are known. OSL does not verify a non-MPDS score
+against the MPDS formula or recover bodyweight from it.
 
 ## Validation
 

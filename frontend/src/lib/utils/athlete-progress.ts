@@ -1,71 +1,50 @@
 import type { AthleteCompetitionSummary } from '#lib/types/athlete.js';
-import type { Movement } from '#lib/types/enums.js';
-import type { RANKING_SORTS } from '#lib/constants/ranking.js';
+import type { Movement, RankingMetric } from '#lib/types/enums.js';
+import { LIFTS, type Lift } from '#lib/constants/lift.js';
 
-export type ProgressMetric = (typeof RANKING_SORTS)[number]['value'];
-
-const MOVEMENTS = {
-  muscleup: 'Muscle-up',
-  pullup: 'Pull-up',
-  dips: 'Dips',
-  squat: 'Squat',
-} as const;
-
-const MOVEMENT_METRICS = {
-  'Muscle-up': 'muscleup',
-  'Pull-up': 'pullup',
-  Dips: 'dips',
-  Squat: 'squat',
-} as const satisfies Record<Movement, ProgressMetric>;
-
-export function movementMetric(movement: Movement): ProgressMetric {
-  return MOVEMENT_METRICS[movement];
+export function movementMetric(movement: Movement): RankingMetric {
+  return LIFTS.find((lift) => lift.movement === movement)!.key;
 }
 
-export function competitionFocusQuery(metric: ProgressMetric, athleteSlug?: string): string {
+export function competitionFocusQuery(metric: RankingMetric, athleteSlug?: string): string {
   const query = new URLSearchParams({ movement: metric });
   if (athleteSlug) query.set('athlete', athleteSlug);
   return query.toString();
 }
 
-export interface ProgressPoint {
+export const MIN_CHARTED_MEETS = 2;
+
+export interface MeetTotal {
   competition: AthleteCompetitionSummary;
   timestamp: number;
-  value: number;
+  total: number;
+  lifts: { lift: Lift; value: number }[];
 }
 
-function numeric(value: string | null | undefined): number | null {
-  if (value == null || value.trim() === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
+function meetTotal(competition: AthleteCompetitionSummary): MeetTotal | null {
+  if (competition.status !== 'competed' || competition.event !== 'MPDS') return null;
+  const timestamp = Date.parse(competition.competition_date);
+  const total = Number(competition.total ?? NaN);
+  if (!Number.isFinite(timestamp) || !Number.isFinite(total)) return null;
+  const lifts = LIFTS.map((lift) => {
+    const raw = competition.lifts.find(
+      (entry) => entry.movement_name === lift.movement
+    )?.best_weight;
+    return { lift, value: raw == null ? NaN : Number(raw) };
+  });
+  if (lifts.some(({ value }) => !Number.isFinite(value))) return null;
+  return { competition, timestamp, total, lifts };
 }
 
-export function progressPoints(
-  competitions: AthleteCompetitionSummary[],
-  metric: ProgressMetric,
-  event = 'MPDS'
-): ProgressPoint[] {
-  const byCompetition = new Map<string, ProgressPoint>();
+export function meetTotals(competitions: AthleteCompetitionSummary[]): MeetTotal[] {
+  const best = new Map<string, MeetTotal>();
   for (const competition of competitions) {
-    if (competition.status !== 'competed') continue;
-    const timestamp = Date.parse(competition.competition_date);
-    if (!Number.isFinite(timestamp)) continue;
-    // Keep totals, scores and individual lifts within the selected event format.
-    if (competition.event !== event) continue;
-    const value = numeric(
-      metric === 'total'
-        ? competition.total
-        : metric === 'ris'
-          ? competition.ris_score
-          : competition.lifts.find((lift) => lift.movement_name === MOVEMENTS[metric])?.best_weight
-    );
-    if (value === null) continue;
-    // A meet can list one athlete in multiple divisions; plot their best result once.
-    const existing = byCompetition.get(competition.competition_id);
-    if (!existing || value > existing.value)
-      byCompetition.set(competition.competition_id, { competition, timestamp, value });
+    const meet = meetTotal(competition);
+    if (!meet) continue;
+    const existing = best.get(competition.competition_id);
+    if (!existing || meet.total > existing.total) best.set(competition.competition_id, meet);
   }
-  return [...byCompetition.values()].sort(
+  return [...best.values()].sort(
     (a, b) =>
       a.timestamp - b.timestamp ||
       a.competition.competition_id.localeCompare(b.competition.competition_id)

@@ -16,6 +16,7 @@ city = "Sevran"
 region = "Île-de-France"
 country = "FR"
 status = "completed"
+rank_by = "total"
 
 [federation]
 name = "FNSL"
@@ -23,11 +24,11 @@ abbreviation = "FNSL"
 country = "FR"
 ```
 
-- Required: competition name, start date, country, federation name, `sources`. Omit unknown optional fields and `end_date` for one-day events. Add `venue` when the source names it.
+- Required: competition name, start date, country, `rank_by`, federation name, `sources`. Omit unknown optional fields and `end_date` for one-day events. Add `venue` when the source names it.
 - Country codes are ISO 3166-1 alpha-2; regions are ISO 3166-2 subdivision names.
 - `name` drops the federation and year (`Dutch Streetlifting Nationals`, `EUROS` from `EUROS 24`) but keeps identifying edition numbers (`Australian Open Event 3`).
 - `event` lists contested movements in `MPDS` order: `MPDS`, `PD` (Classic), also `PDS`, `DS`, `M`. Uncontested movement cells stay empty.
-- RIS: calculated for `MPDS`. A shorter event ranks by published RIS only with `scoring = "ris"` and no weight classes anywhere; see [shorter-event RIS](../../../backend/docs/src/DATA_REFERENCE.md#ris-for-events-shorter-than-mpds).
+- RIS: calculated for `MPDS`. A non-MPDS event ranks by published RIS only with `rank_by = "ris"` and no weight classes anywhere; see [non-MPDS RIS](../../../backend/docs/src/DATA_REFERENCE.md#ris-for-non-mpds-events).
 - `status`: `draft`, `upcoming`, `live`, `completed`, `cancelled`.
 
 **Announcements** get only `competition.toml` with `status = "upcoming"`, and `event` only when stated. Choose the permanent slug now. When results arrive, add `entries.csv` and set `completed`.
@@ -50,10 +51,20 @@ Sex,WeightClassKg,FirstName,LastName,Disambiguation,Country,BodyweightKg,Reporte
 | `BodyweightKg` | Source-measured bodyweight, or an estimate with `BodyweightSource=recovered` per [bodyweight recovery](#bodyweight-recovery) |
 | `ReportedRis` | Source score, with or without bodyweight; `ReportedRisEdition` only when the formula is established |
 | `TotalKg` | Published total; `prepare` fills it only from a complete breakdown |
+| `Place` | The place announced in the source results, for competed athletes of a completed competition; see [Place](#place) |
 | `Status` | `competed` (or empty), `disqualified`, `no_show` |
 | `StatusReason` | Source reason for a disqualification |
 
 Keep existing provenance columns; `prepare` sets column order.
+
+### Place
+
+- Copy each place from the source's results, ties included. Never compute or reorder one.
+- A completed competition needs a `Place` for every competed athlete with a result. A bombed-out athlete stays unplaced.
+- The contest is the one the organiser placed. When the source places men and women apart, or by weight class, the entries match those contests.
+- When the source places a lifter recorded as `disqualified`, keep the source's order for the others and renumber from 1.
+- When the source publishes no places, stop and ask the user.
+- When the import fails because a place contradicts the source's totals or scores, keep the published place and report the contradiction. The user contacts the organiser and decides the correction. Rules: [Place](../../../backend/docs/src/DATA_REFERENCE.md#place).
 
 ### Country
 
@@ -69,7 +80,8 @@ Conflicting countries for one athlete block import; when the archive itself is s
 - Read the class from the source category, not the bodyweight. Keep federation-specific classes. A placeholder such as `D/C` is not a class; resolve it.
 - No classes anywhere: omit `WeightClassKg`. Classes in some contests only: keep the column, leave unclassed rows empty.
 - `Division` (first column) only for separate contests sharing sex and class, such as Elite and Open; fill it on every row. A meet that is one division needs none. Placings are per division.
-- Mixed contests: real `Sex` on every row, `CategorySex=MX`, and `scoring = "total"` or `"ris"` under `[competition]`, established from the source. Report contests using different or unsupported scoring before importing. Placing rules: [DATA_REFERENCE.md](../../../backend/docs/src/DATA_REFERENCE.md#athlete-sex-and-mixed-contests).
+- Mixed contests: real `Sex` on every row and `CategorySex=MX`.
+- Ranking: set `rank_by = "total"`, `"ris"` or `"score"` under `[competition]` as the source ranked the meet, and under `[competition.divisions."<Division>"]` for a division ranked otherwise. Use `"score"` with `score_name` and a `ReportedScore` column when the organiser ranks by its own formula. Report contests using unsupported ranking before importing. Rules: [DATA_REFERENCE.md](../../../backend/docs/src/DATA_REFERENCE.md#ranking).
 
 ## Attempts and status
 

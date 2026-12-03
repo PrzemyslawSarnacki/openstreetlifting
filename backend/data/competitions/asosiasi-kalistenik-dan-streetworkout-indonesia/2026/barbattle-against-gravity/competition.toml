@@ -1,0 +1,17 @@
+event = "PD"
+sources = [
+    "https://app.final-rep.com/#/events/statistics/3GpAb0t5vkfcu9oVZ7pTUoreFg1",
+    "https://final-rep.com/event-calendar/",
+]
+
+[competition]
+name = "Barbattle: Against Gravity"
+start_date = "2026-09-13"
+country = "ID"
+status = "completed"
+rank_by = "ris"
+
+[federation]
+name = "Asosiasi Kalistenik dan Streetworkout Indonesia"
+abbreviation = "AKSI"
+country = "ID"

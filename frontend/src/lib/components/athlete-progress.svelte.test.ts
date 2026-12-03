@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import AthleteProgress from './athlete-progress.svelte';
 import type { AthleteCompetitionSummary } from '#lib/types/athlete.js';
+import { meetTotals } from '#lib/utils/athlete-progress.js';
 import { WEIGHT_UNIT_CONTEXT, WeightPreference } from '#lib/state/weight-unit.svelte.js';
 
 vi.mock('$app/paths', () => ({
@@ -12,118 +13,94 @@ vi.mock('$app/paths', () => ({
       : `/${path}`,
 }));
 
-const competitions: AthleteCompetitionSummary[] = [
-  {
-    competition_id: 'first',
-    competition_name: 'First meet',
-    competition_slug: 'first',
-    competition_date: '2024-01-01',
-    category_name: 'Men -80 kg',
-    division: null,
-    rank: 2,
-    total: '400',
-    total_record: null,
-    ris_score: '95',
-    ris_source: 'computed',
-    status: 'competed',
-    event: 'MPDS',
-    lifts: [{ movement_name: 'Muscle-up', best_weight: '0', record: null, attempts: [] }],
-  },
-  {
-    competition_id: 'second',
-    competition_name: 'Second meet',
-    competition_slug: 'second',
-    competition_date: '2025-01-01',
-    category_name: 'Men -87 kg',
-    division: null,
-    rank: 1,
-    total: '450',
-    total_record: null,
-    ris_score: '98',
-    ris_source: 'reported',
-    status: 'competed',
-    event: 'MPDS',
-    lifts: [{ movement_name: 'Muscle-up', best_weight: '10', record: null, attempts: [] }],
-  },
-];
-
-it('converts the performance chart and tooltips while keeping RIS and source results unchanged', async () => {
-  const weights = new WeightPreference(() => 'lb');
-  const original = structuredClone(competitions);
-  render(AthleteProgress, {
-    props: { competitions },
-    context: new Map([[WEIGHT_UNIT_CONTEXT, weights]]),
-  });
-  await expect.element(page.getByText('992.08 lb', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /First meet.*881.85 lb/ }).click();
-  await expect.element(page.getByRole('tooltip')).toMatchTextContent('881.85 lb');
-  await expect.element(page.getByRole('tooltip')).toMatchTextContent('Men -176.37 lb');
-  await page.getByRole('combobox', { name: 'Performance', exact: true }).selectOptions('ris');
-  await page.getByRole('button', { name: /Second meet/ }).click();
-  await expect.element(page.getByRole('tooltip')).toMatchTextContent('98.00');
-  expect(competitions).toEqual(original);
+const meet = (
+  id: string,
+  date: string,
+  lifts: Record<string, string | null>,
+  total: string | null,
+  event = 'MPDS'
+): AthleteCompetitionSummary => ({
+  competition_id: id,
+  competition_name: id,
+  competition_slug: id,
+  competition_date: date,
+  category_name: 'Men -80 kg',
+  division: null,
+  rank: 1,
+  total,
+  total_record: null,
+  ris_score: null,
+  ris_source: null,
+  status: 'competed',
+  event,
+  lifts: Object.entries(lifts).map(([movement_name, best_weight]) => ({
+    movement_name: movement_name as AthleteCompetitionSummary['lifts'][number]['movement_name'],
+    best_weight,
+    record: null,
+    attempts: [],
+  })),
 });
 
-it('selects competition points and switches metrics without losing a real zero result', async () => {
-  render(AthleteProgress, { competitions, athleteSlug: 'alex-martin' });
-  await expect
-    .element(page.getByRole('link', { name: 'Second meet' }))
-    .toHaveAttribute('href', '/en/competitions/second?movement=total&athlete=alex-martin');
+const FULL = { 'Muscle-up': '0', 'Pull-up': '40', Dips: '90', Squat: '150' };
+
+const meets = meetTotals([
+  meet('First meet', '2024-01-01', FULL, '280'),
+  meet('Second meet', '2025-01-01', { ...FULL, 'Pull-up': '45' }, '285'),
+  meet('Pull and dip', '2025-03-01', { 'Pull-up': '50', Dips: '95' }, '145', 'PD'),
+]);
+
+it('stacks the four lifts of every full MPDS meet, total on top', async () => {
+  render(AthleteProgress, { meets });
+  const legend = page.getByRole('list');
+  await expect.element(legend).toBeVisible();
+  expect(
+    legend
+      .getByRole('listitem')
+      .elements()
+      .map((item) => item.textContent?.trim())
+  ).toEqual(['Muscle Up', 'Pull Up', 'Dips', 'Squat']);
+  expect(page.getByRole('button').elements()).toHaveLength(2);
+  await expect.element(page.getByText('285', { exact: true })).toBeInTheDocument();
+});
+
+it('shows each lift and the total, linked to the meet sorted by total', async () => {
+  render(AthleteProgress, { meets, athleteSlug: 'alex-martin' });
+  await userEvent.hover(page.getByRole('heading', { name: 'Performance over time' }));
   await expect.element(page.getByRole('tooltip')).not.toBeInTheDocument();
-  await page.getByRole('button', { name: /First meet/ }).hover();
+  page
+    .getByRole('button', { name: /Second meet.*Total 285 kg/ })
+    .element()
+    .focus();
+  const tooltip = page.getByRole('tooltip');
+  await expect.element(tooltip).toBeInTheDocument();
+  const text = tooltip.element().textContent?.replace(/\s+/g, ' ');
+  expect(text).toContain('Pull Up 45 kg');
+  expect(text).toContain('Total 285 kg');
   await expect
-    .element(page.getByRole('link', { name: 'First meet' }))
-    .toHaveAttribute('href', '/en/competitions/first?movement=total&athlete=alex-martin');
-  await page.getByRole('combobox', { name: 'Performance', exact: true }).selectOptions('muscleup');
-  await page.getByRole('button', { name: /First meet.*0 kg/ }).click();
-  await expect
-    .element(page.getByRole('button', { name: /First meet.*0 kg/ }))
-    .toHaveAttribute('aria-pressed', 'true');
-  await expect
-    .element(page.getByRole('tooltip').getByRole('link', { name: 'First meet' }))
-    .toHaveAttribute('href', '/en/competitions/first?movement=muscleup&athlete=alex-martin');
-  await page.getByRole('combobox', { name: 'Performance', exact: true }).selectOptions('ris');
-  await page.getByRole('button', { name: /Second meet/ }).click();
-  await expect.element(page.getByText(/Reported RIS/)).toBeVisible();
+    .element(tooltip.getByRole('link', { name: 'Second meet' }))
+    .toHaveAttribute('href', '/en/competitions/Second meet?movement=total&athlete=alex-martin');
   await page
     .getByRole('button', { name: /Second meet/ })
     .element()
     .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  await expect.element(page.getByRole('tooltip')).not.toBeInTheDocument();
+  await expect.element(tooltip).not.toBeInTheDocument();
 });
 
-it('shows a single result as a milestone and handles a missing metric', async () => {
-  render(AthleteProgress, { competitions: competitions.slice(0, 1) });
-  await expect.element(page.getByText(/One result recorded/)).toBeVisible();
-  await page.getByRole('combobox', { name: 'Performance', exact: true }).selectOptions('dips');
-  await expect.element(page.getByText('No dated Dips results available for MPDS.')).toBeVisible();
-});
-
-it('keeps one metric selector and always plots MPDS results', async () => {
-  const mpds: AthleteCompetitionSummary[] = competitions.map((competition, index) => ({
-    ...competition,
-    lifts: [
-      {
-        movement_name: 'Pull-up',
-        best_weight: String((index + 1) * 10),
-        record: null,
-        attempts: [],
-      },
-    ],
-  }));
-  const shorter: AthleteCompetitionSummary = {
-    ...competitions[1],
-    competition_id: 'shorter',
-    event: 'PD',
-    lifts: [{ movement_name: 'Pull-up', best_weight: '30', record: null, attempts: [] }],
-  };
-  render(AthleteProgress, { competitions: [...mpds, shorter] });
-  expect(page.getByRole('combobox').elements()).toHaveLength(1);
-  await page.getByRole('combobox', { name: 'Performance', exact: true }).selectOptions('pullup');
-  expect(page.getByRole('combobox').elements()).toHaveLength(1);
+it('converts weights to pounds and keeps a real zero', async () => {
+  render(AthleteProgress, {
+    props: { meets },
+    context: new Map([[WEIGHT_UNIT_CONTEXT, new WeightPreference(() => 'lb')]]),
+  });
   await expect
-    .element(page.getByRole('combobox', { name: 'Format', exact: true }))
-    .not.toBeInTheDocument();
-  await expect.element(page.getByText('20 kg', { exact: true })).toBeVisible();
-  await expect.element(page.getByText('30 kg', { exact: true })).not.toBeInTheDocument();
+    .element(page.getByRole('button', { name: /Second meet.*Total 628.32 lb.*Dips 198.42/ }))
+    .toBeInTheDocument();
+  await expect
+    .element(page.getByRole('button', { name: /First meet.*Muscle Up 0,/ }))
+    .toBeInTheDocument();
+});
+
+it('keeps an empty frame until two full MPDS meets exist', async () => {
+  render(AthleteProgress, { meets: meets.slice(0, 1) });
+  await expect.element(page.getByText('Shown after two full MPDS meets.')).toBeVisible();
+  expect(page.getByRole('button').elements()).toHaveLength(0);
 });

@@ -1,6 +1,6 @@
 event = "PDS"
 sources = [
-    "FinalRep app, /events-api/v1/events/3EIIaGfFyiCIqkGa4SbF7sCri8y/statistics",
+    "https://app.final-rep.com/#/events/statistics/3EIIaGfFyiCIqkGa4SbF7sCri8y",
     "https://final-rep.com/event-calendar/",
 ]
 
@@ -9,7 +9,7 @@ name = "Saigon Underground"
 start_date = "2026-06-28"
 country = "VN"
 status = "completed"
-scoring = "ris"
+rank_by = "ris"
 
 [federation]
 name = "FinalRep"

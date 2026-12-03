@@ -1,0 +1,17 @@
+event = "PD"
+sources = ["https://app.final-rep.com/#/events/statistics/3KBsmaW42lwbQfXXy9tEx91fsqE"]
+
+[competition]
+name = "Barbattle"
+start_date = "2026-11-22"
+city = "Percut Sei Tuan"
+venue = "Mega Fitness Center"
+region = "Sumatera Utara"
+country = "ID"
+status = "completed"
+rank_by = "ris"
+
+[federation]
+name = "Asosiasi Kalistenik dan Streetworkout Indonesia"
+abbreviation = "AKSI"
+country = "ID"

@@ -39,6 +39,7 @@ pub struct Contest {
     pub gender: Gender,
     pub weight_class_min: Option<Decimal>,
     pub weight_class_max: Option<Decimal>,
+    pub rank_by: osl_domain::RankBy,
 }
 
 #[derive(Debug)]
@@ -56,6 +57,7 @@ pub struct ParticipantDetail {
     pub rank: Option<i32>,
     pub ris_score: Option<Decimal>,
     pub ris_source: Option<RisSource>,
+    pub reported_score: Option<Decimal>,
     pub status: AthleteStatus,
     pub status_reason: Option<String>,
     pub lifts: Vec<LiftDetail>,

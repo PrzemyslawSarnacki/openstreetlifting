@@ -1,0 +1,18 @@
+event = "MPDS"
+sources = [
+    "FinalRep app",
+    "https://final-rep.com/event-calendar/",
+]
+
+[competition]
+name = "Indonesia Open"
+start_date = "2026-06-20"
+end_date = "2026-06-21"
+country = "ID"
+status = "completed"
+rank_by = "total"
+
+[federation]
+name = "Asosiasi Kalistenik dan Streetworkout Indonesia"
+abbreviation = "AKSI"
+country = "ID"

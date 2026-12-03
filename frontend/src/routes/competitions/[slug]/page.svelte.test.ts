@@ -1,5 +1,6 @@
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
+import { page as appPage } from '$app/state';
 import { render } from 'vitest-browser-svelte';
 import CompetitionPage from './+page.svelte';
 import type { PageData } from './$types';
@@ -16,7 +17,11 @@ vi.mock('$app/paths', () => ({
       : `/${path}`,
 }));
 vi.mock('$app/state', () => ({
-  page: { url: new URL('http://localhost/fr/competitions/current?page=2&gender=M'), state: {} },
+  page: {
+    url: new URL('http://localhost/fr/competitions/current?page=2&gender=M'),
+    state: {},
+    data: { risEdition: 2026 },
+  },
   navigating: {},
 }));
 vi.mock('$app/navigation', () => ({
@@ -28,6 +33,8 @@ vi.mock('$app/navigation', () => ({
 function data(status: 'upcoming' | 'completed' = 'upcoming'): PageData {
   return {
     locale: 'fr',
+    risEdition: 2026,
+    formula: null,
     competition: {
       competition_id: 'meet',
       created_at: '2026-01-01T00:00:00',
@@ -37,7 +44,8 @@ function data(status: 'upcoming' | 'completed' = 'upcoming'): PageData {
       name: 'Current edition',
       slug: 'current',
       status,
-      scoring: null,
+      rank_by: null,
+      score_name: null,
       start_date: '2026-11-01',
       end_date: '2026-11-01',
       city: null,
@@ -56,7 +64,13 @@ function data(status: 'upcoming' | 'completed' = 'upcoming'): PageData {
           ? []
           : [
               {
-                category: { name: 'Men -80kg', gender: 'M', weight_class: '-80kg', division: null },
+                category: {
+                  name: 'Men -80kg',
+                  gender: 'M',
+                  weight_class: '-80kg',
+                  division: null,
+                  rank_by: 'total',
+                },
                 participants: [],
               },
             ],
@@ -66,13 +80,16 @@ function data(status: 'upcoming' | 'completed' = 'upcoming'): PageData {
         { slug: 'current', name: 'Current edition', start_date: '2026-11-01' },
       ],
     },
-    ris: 'not-contested',
-    classes: [],
-    countries: [],
-    initialRankings: [],
-    pagination: { page: 1, page_size: 50, total_items: 0, total_pages: 0 },
   };
 }
+
+const startUrl = appPage.url;
+const visit = (query: string) => {
+  appPage.url = new URL(`http://localhost/en/competitions/current${query}`);
+};
+afterEach(() => {
+  appPage.url = startUrl;
+});
 
 it.each(['upcoming', 'completed'] as const)(
   'links previous editions on a %s page with compact years and clean URLs',
@@ -110,7 +127,11 @@ it('adds localized short dates when previous editions share a year', async () =>
     props: { data: repeated },
     context: new Map([[I18N_CONTEXT, new I18n(() => 'fr')]]),
   });
-  const links = page.getByRole('navigation', { name: 'Édition' }).getByRole('link');
+  const picker = page.getByRole('combobox', { name: 'Édition' });
+  await expect.element(picker).toHaveValue('current');
+  const links = page
+    .getByRole('navigation', { name: 'Édition', includeHidden: true })
+    .getByRole('link', { includeHidden: true });
   expect(links.elements().map((link) => link.textContent?.trim())).toEqual([
     '2023',
     '2025 · 29 mars',
@@ -169,43 +190,318 @@ it.each([false, true])(
 );
 
 it.each([
-  ['DCSV', true],
-  ['MACHBAR', true],
-  ['Organizer', false],
-])('shows age and bodyweight columns for %s results: %s', async (federation, shown) => {
-  const results = data('completed');
-  results.competition.federation.name = federation;
-  results.competition.categories[0].participants = [
-    {
-      participant_id: 'entry',
-      athlete: {
-        athlete_id: 'athlete',
-        first_name: 'Ada',
-        last_name: 'Lovelace',
-        gender: 'M',
-        country: 'DE',
-        slug: 'ada-lovelace',
+  ['DCSV', 27, true, '79.3'],
+  ['MACHBAR', 27, true, null],
+  ['MACHBAR', null, false, null],
+  ['Organizer', 27, false, '79.3'],
+])(
+  'shows age for %s results with age %s: %s, and the weight column only when a bodyweight is known',
+  async (federation, age, shown, bodyweight) => {
+    const results = data('completed');
+    results.competition.federation.name = federation;
+    results.competition.categories[0].participants = [
+      {
+        participant_id: 'entry',
+        athlete: {
+          athlete_id: 'athlete',
+          first_name: 'Ada',
+          last_name: 'Lovelace',
+          gender: 'M',
+          country: 'DE',
+          slug: 'ada-lovelace',
+        },
+        age,
+        bodyweight,
+        rank: null,
+        ris_score: null,
+        ris_source: null,
+        reported_score: null,
+        status: 'competed',
+        status_reason: null,
+        lifts: [],
+        total: null,
+        total_record: null,
       },
-      age: 27,
-      bodyweight: '79.3',
-      rank: null,
-      ris_score: null,
-      ris_source: null,
-      status: 'competed',
-      status_reason: null,
-      lifts: [],
-      total: null,
-      total_record: null,
+    ];
+    render(CompetitionPage, { data: results });
+    await expect.element(page.getByRole('link', { name: 'Ada Lovelace' })).toBeVisible();
+    const text = (selector: string) =>
+      [...document.querySelectorAll(selector)].map((element) =>
+        element.textContent?.replace(/\s+/g, ' ').trim()
+      );
+    expect(text('th').includes('Age')).toBe(shown);
+    expect(text('th').includes('Weight kg')).toBe(bodyweight !== null);
+    expect(text('td').includes('27')).toBe(shown);
+    expect(text('td').includes('79.3')).toBe(bodyweight !== null);
+  }
+);
+
+it('switches between division boards and lists how each division is ranked', async () => {
+  const results = data('completed');
+  results.competition.categories = [
+    {
+      category: {
+        name: 'Open Men -80kg',
+        gender: 'M',
+        weight_class: '-80kg',
+        division: 'Open',
+        rank_by: 'total',
+      },
+      participants: [lifter('Open')],
+    },
+    {
+      category: {
+        name: 'FNSL Elite Mixed',
+        gender: 'MX',
+        weight_class: '',
+        division: 'FNSL Elite',
+        rank_by: 'ris',
+      },
+      participants: [],
     },
   ];
+  visit('?division=FNSL+Elite');
+  results.formula = { year: 2026, is_current: true } as PageData['formula'];
   render(CompetitionPage, { data: results });
-  await expect.element(page.getByRole('link', { name: 'Ada Lovelace' })).toBeVisible();
-  const text = (selector: string) =>
-    [...document.querySelectorAll(selector)].map((element) =>
-      element.textContent?.replace(/\s+/g, ' ').trim()
+
+  const tabs = page.getByRole('navigation', { name: 'Divisions' });
+  await expect.element(tabs).toBeVisible();
+  await expect
+    .element(tabs.getByRole('link', { name: 'Open' }))
+    .toHaveAttribute('href', '/en/competitions/current');
+  await expect.element(tabs.getByText('FNSL Elite')).toHaveAttribute('aria-current', 'page');
+  const pairs = () =>
+    [...document.querySelectorAll('dl')].map((list) =>
+      [...list.querySelectorAll(':scope > dt')].map((term) => [
+        term.textContent?.trim(),
+        term.nextElementSibling?.textContent?.replace(/\s+/g, ' ').trim(),
+      ])
     );
-  expect(text('th').includes('Age')).toBe(shown);
-  expect(text('th').includes('Bodyweight kg')).toBe(shown);
-  expect(text('td').includes('27')).toBe(shown);
-  expect(text('td').includes('79.3')).toBe(shown);
+  await expect.element(page.getByText('Ranked by', { exact: true })).toBeVisible();
+  expect(pairs()).toContainEqual([
+    ['Format', expect.any(String)],
+    ['Divisions', 'Open, FNSL Elite'],
+  ]);
+  expect(pairs()).toContainEqual([
+    ['Ranked by', 'RIS'],
+    ['Men and women', 'open weight'],
+  ]);
+  const terms = pairs()
+    .flat()
+    .map(([term]) => term);
+  expect(terms).not.toContain('Division');
+});
+
+const fieldRows = () =>
+  [...document.querySelectorAll('dt')]
+    .map((term) => [
+      term.textContent?.trim(),
+      term.nextElementSibling?.textContent?.replace(/\s+/g, ' ').trim(),
+    ])
+    .filter(([term]) => ['Ranked by', 'Women', 'Men', 'Men and women'].includes(term ?? ''));
+
+const field = (gender: 'M' | 'F' | 'MX', weight_class: string, rank_by: 'total' | 'ris') => ({
+  category: { name: '', gender, weight_class, division: null, rank_by },
+  participants: [],
+});
+
+it('states the rule once, then the weight classes of each field', async () => {
+  const results = data('completed');
+  results.competition.categories = [
+    field('M', '-80kg', 'total'),
+    field('F', '-57kg', 'total'),
+    field('F', '+57kg', 'total'),
+  ];
+  render(CompetitionPage, { data: results });
+
+  await expect.element(page.getByRole('list', { name: "Men's weight classes" })).toBeVisible();
+  expect(fieldRows()).toEqual([
+    ['Ranked by', 'Total'],
+    ['Women', '-57kg+57kg'],
+    ['Men', '-80kg'],
+  ]);
+});
+
+it('names the rule of each field when they differ', async () => {
+  const results = data('completed');
+  results.competition.categories = [field('M', '-80kg', 'total'), field('F', '', 'ris')];
+  render(CompetitionPage, { data: results });
+
+  await expect.element(page.getByRole('list', { name: "Men's weight classes" })).toBeVisible();
+  expect(fieldRows()).toEqual([
+    ['Ranked by', 'Women: RIS, Men: Total'],
+    ['Women', 'open weight'],
+    ['Men', '-80kg'],
+  ]);
+});
+
+type Entry = PageData['competition']['categories'][number]['participants'][number];
+const lifter = (name: string, overrides: Partial<Entry> = {}): Entry => ({
+  participant_id: name,
+  athlete: {
+    athlete_id: name,
+    first_name: name,
+    last_name: 'Lifter',
+    gender: 'M',
+    country: 'FR',
+    slug: name.toLowerCase(),
+  },
+  age: null,
+  bodyweight: null,
+  rank: null,
+  ris_score: null,
+  ris_source: null,
+  reported_score: null,
+  status: 'competed',
+  status_reason: null,
+  lifts: [],
+  total: null,
+  total_record: null,
+  ...overrides,
+});
+
+function meet() {
+  const results = data('completed');
+  results.competition.event_code = 'MPDS';
+  results.competition.categories = [
+    {
+      category: {
+        name: 'Men -80kg',
+        gender: 'M',
+        weight_class: '-80kg',
+        division: null,
+        rank_by: 'total',
+      },
+      participants: [
+        lifter('Bombed', { status: 'disqualified' }),
+        lifter('Second', { rank: 2, total: '250', ris_score: '90', ris_source: 'computed' }),
+        lifter('First', { rank: 1, total: '260', ris_score: '85', ris_source: 'computed' }),
+      ],
+    },
+    {
+      category: {
+        name: 'Women -63kg',
+        gender: 'F',
+        weight_class: '-63kg',
+        division: null,
+        rank_by: 'total',
+      },
+      participants: [
+        lifter('Heavy', {
+          rank: 1,
+          total: '150',
+          ris_score: '95',
+          ris_source: 'computed',
+          athlete: { ...lifter('Heavy').athlete, gender: 'F' },
+        }),
+      ],
+    },
+    {
+      category: {
+        name: 'Women -57kg',
+        gender: 'F',
+        weight_class: '-57kg',
+        division: null,
+        rank_by: 'total',
+      },
+      participants: [
+        lifter('Light', {
+          rank: 1,
+          total: '140',
+          athlete: { ...lifter('Light').athlete, gender: 'F' },
+        }),
+      ],
+    },
+  ];
+  return results;
+}
+
+const tableRows = () =>
+  [...document.querySelectorAll('tbody tr')].map((row) =>
+    [...row.querySelectorAll('td')]
+      .slice(0, 2)
+      .map((cell) => cell.textContent?.replace(/\s+/g, ' ').trim())
+  );
+
+it('opens on one table per contest, women light to heavy, ranked by the meet rule', async () => {
+  render(CompetitionPage, { data: meet() });
+
+  await expect.element(page.getByRole('heading', { name: 'Women -57kg' })).toBeVisible();
+  const headings = [...document.querySelectorAll('h3')].map((h) =>
+    h.textContent?.replace(/\s+/g, ' ').trim()
+  );
+  expect(headings).toEqual(['Women -57kg', 'Women -63kg', 'Men -80kg']);
+  expect(tableRows().slice(2)).toEqual([
+    ['1', 'First Lifter'],
+    ['2', 'Second Lifter'],
+    ['-', 'Bombed Lifter DQ'],
+  ]);
+  expect([...document.querySelectorAll('th')].map((th) => th.textContent?.trim())).not.toContain(
+    'Sex'
+  );
+});
+
+it('opens a RIS-ranked meet on the official places of each contest', async () => {
+  const results = meet();
+  results.competition.rank_by = 'ris';
+  for (const { category } of results.competition.categories) category.rank_by = 'ris';
+  render(CompetitionPage, { data: results });
+
+  await expect.element(page.getByRole('heading', { name: 'Women -57kg' })).toBeVisible();
+  expect(document.querySelectorAll('table').length).toBeGreaterThan(1);
+  await expect.element(page.getByRole('combobox', { name: 'Sort by' })).toHaveValue('place');
+});
+
+it("shows the organiser's score next to the places in a meet ranked by score", async () => {
+  const results = meet();
+  results.competition.rank_by = 'score';
+  results.competition.score_name = 'AESL All4 points';
+  for (const { category, participants } of results.competition.categories) {
+    category.rank_by = 'score';
+    for (const participant of participants) participant.reported_score = '91.25';
+  }
+  render(CompetitionPage, { data: results });
+
+  await expect.element(page.getByRole('cell', { name: 'AESL All4 points' }).first()).toBeVisible();
+  await expect.element(page.getByRole('cell', { name: '91.25' }).first()).toBeVisible();
+  expect(fieldRows()).toEqual([
+    ['Ranked by', 'AESL All4 points'],
+    ['Women', '-57kg-63kg'],
+    ['Men', '-80kg'],
+  ]);
+});
+
+it('ranks every lifter on one board with their sex when sorted by RIS', async () => {
+  visit('?movement=ris');
+  render(CompetitionPage, { data: meet() });
+
+  await expect.element(page.getByRole('cell', { name: 'Sex', exact: true })).toBeVisible();
+  await expect.element(page.getByRole('cell', { name: 'Place', exact: true })).toBeVisible();
+  expect(document.querySelectorAll('table')).toHaveLength(1);
+  expect(tableRows()).toEqual([
+    ['1', 'Heavy Lifter'],
+    ['2', 'Second Lifter'],
+    ['3', 'First Lifter'],
+    ['-', 'Light Lifter'],
+    ['-', 'Bombed Lifter DQ'],
+  ]);
+});
+
+it('hides the contests a search leaves empty', async () => {
+  visit('?q=first');
+  render(CompetitionPage, { data: meet() });
+
+  await expect.element(page.getByRole('heading', { name: 'Men -80kg' })).toBeVisible();
+  expect(document.querySelectorAll('h3')).toHaveLength(1);
+  expect(tableRows()).toEqual([['1', 'First Lifter']]);
+});
+
+it('keeps the sort and search when switching edition, but not the page or athlete', async () => {
+  visit('?movement=squat&q=first&page=2&athlete=first');
+  render(CompetitionPage, { data: meet() });
+
+  const nav = page.getByRole('navigation', { name: 'Edition' });
+  await expect
+    .element(nav.getByRole('link').first())
+    .toHaveAttribute('href', '/en/competitions/original-2023?movement=squat&q=first');
 });
