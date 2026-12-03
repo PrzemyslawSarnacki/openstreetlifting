@@ -471,6 +471,210 @@ it("shows the organiser's score next to the places in a meet ranked by score", a
   ]);
 });
 
+it.each([
+  ['total', ['By Total']],
+  ['ris', ['By RIS', 'By Total']],
+  ['score', ['By AESL All4 points', 'By Total']],
+] as const)('names the default sort after the rule of a meet ranked by %s', async (rule, first) => {
+  const results = meet();
+  results.competition.rank_by = rule;
+  results.competition.score_name = rule === 'score' ? 'AESL All4 points' : null;
+  for (const { category } of results.competition.categories) category.rank_by = rule;
+  render(CompetitionPage, { data: results });
+
+  const sort = page.getByRole('combobox', { name: 'Sort by' });
+  await expect.element(sort).toHaveValue('place');
+  const options = [...sort.element().querySelectorAll('option')].map((option) =>
+    option.textContent?.trim()
+  );
+  expect(options).toEqual([
+    ...first,
+    'By Muscle Up',
+    'By Pull Up',
+    'By Dips',
+    'By Squat',
+    'By RIS 2026',
+  ]);
+});
+
+it('names a RIS-ranked meet by its rule when no RIS is published', async () => {
+  const results = meet();
+  results.competition.rank_by = 'ris';
+  for (const { category, participants } of results.competition.categories) {
+    category.rank_by = 'ris';
+    for (const participant of participants) {
+      participant.ris_score = null;
+      participant.ris_source = null;
+    }
+  }
+  render(CompetitionPage, { data: results });
+
+  const sort = page.getByRole('combobox', { name: 'Sort by' });
+  await expect.element(sort).toHaveValue('place');
+  expect(sort.element().querySelector('option')?.textContent?.trim()).toBe('By RIS');
+  expect(sort.element().querySelector('option[value="ris"]')).toBeNull();
+});
+
+it.each([
+  ['total', ['Second', 'First', 'Third']],
+  ['ris', ['First', 'Third', 'Second']],
+  ['score', ['Third', 'Second', 'First']],
+] as const)(
+  'orders a live %s contest by its metric while it has no places',
+  async (rule, names) => {
+    const results = meet();
+    results.competition.status = 'live';
+    results.competition.rank_by = rule;
+    results.competition.score_name = rule === 'score' ? 'Wilks' : null;
+    const contest = results.competition.categories[0];
+    contest.category.rank_by = rule;
+    const entry = (name: string, total: string, ris_score: string, reported_score: string) =>
+      lifter(name, { total, ris_score, reported_score, ris_source: 'computed' });
+    contest.participants = [
+      lifter('Absent', { status: 'no_show' }),
+      entry('Third', '200', '80', '90'),
+      entry('First', '250', '95', '60'),
+      entry('Second', '300', '70', '75'),
+    ];
+    results.competition.categories = [contest];
+    render(CompetitionPage, { data: results });
+
+    await expect.element(page.getByRole('link', { name: 'Third Lifter' })).toBeVisible();
+    expect(tableRows().map(([place]) => place)).toEqual(['-', '-', '-', '-']);
+    expect(tableRows().map(([, name]) => name?.split(' ')[0])).toEqual([...names, 'Absent']);
+  }
+);
+
+it('keeps placed lifters ahead of unplaced ones with a better total', async () => {
+  const results = meet();
+  const contest = results.competition.categories[0];
+  contest.participants = [
+    lifter('Unplaced', { total: '300' }),
+    lifter('Placed', { rank: 1, total: '200' }),
+  ];
+  results.competition.categories = [contest];
+  render(CompetitionPage, { data: results });
+
+  await expect.element(page.getByRole('link', { name: 'Unplaced Lifter' })).toBeVisible();
+  expect(tableRows()).toEqual([
+    ['1', 'Placed Lifter'],
+    ['-', 'Unplaced Lifter'],
+  ]);
+});
+
+it('uses the rule of a single division over the meet rule', async () => {
+  const results = meet();
+  results.competition.rank_by = 'total';
+  for (const { category } of results.competition.categories) {
+    category.division = 'Elite';
+    category.rank_by = 'ris';
+  }
+  render(CompetitionPage, { data: results });
+
+  const sort = page.getByRole('combobox', { name: 'Sort by' });
+  await expect.element(sort).toHaveValue('place');
+  expect(sort.element().querySelector('option')?.textContent?.trim()).toBe('By RIS');
+});
+
+it('opens old total links on the default order of a total-ranked meet', async () => {
+  visit('?movement=total');
+  render(CompetitionPage, { data: meet() });
+
+  await expect.element(page.getByRole('combobox', { name: 'Sort by' })).toHaveValue('place');
+});
+
+const risColumn = () =>
+  [...document.querySelectorAll('th')].some((th) => th.textContent?.trim().startsWith('RIS'));
+
+it.each([
+  ['MPDS', 'no', null, false],
+  ['MPDS', 'computed', 'computed', true],
+  ['PD', 'published', 'reported', true],
+] as const)(
+  'shows the RIS column of a %s meet with %s RIS: %s',
+  async (event, _, source, shown) => {
+    const results = meet();
+    results.competition.event_code = event;
+    for (const { participants } of results.competition.categories) {
+      for (const participant of participants) {
+        participant.ris_score = null;
+        participant.ris_source = null;
+      }
+    }
+    if (source) {
+      const [participant] = results.competition.categories[1].participants;
+      participant.ris_score = '95';
+      participant.ris_source = source;
+    }
+    render(CompetitionPage, { data: results });
+
+    await expect.element(page.getByRole('link', { name: 'Heavy Lifter' })).toBeVisible();
+    expect(risColumn()).toBe(shown);
+  }
+);
+
+it.each([
+  ['score', '', 'place', ['By Wilks', 'By Total']],
+  ['score', '?movement=pullup', 'total', ['By Wilks', 'By Total']],
+] as const)(
+  'offers no lift sort in a single-lift %s meet opened on "%s"',
+  async (rule, query, selected, expected) => {
+    const results = meet();
+    results.competition.event_code = 'P';
+    results.competition.rank_by = rule;
+    results.competition.score_name = rule === 'score' ? 'Wilks' : null;
+    for (const { category, participants } of results.competition.categories) {
+      category.rank_by = rule;
+      for (const participant of participants) participant.ris_score = null;
+    }
+    visit(query);
+    render(CompetitionPage, { data: results });
+
+    const sort = page.getByRole('combobox', { name: 'Sort by' });
+    await expect.element(sort).toHaveValue(selected);
+    expect(
+      [...sort.element().querySelectorAll('option')].map((option) => option.textContent?.trim())
+    ).toEqual(expected);
+  }
+);
+
+it.each(['', '?movement=pullup'])(
+  'hides the sort and filter controls when one order exists, opened on "%s"',
+  async (query) => {
+    const results = meet();
+    results.competition.event_code = 'P';
+    for (const { participants } of results.competition.categories) {
+      for (const participant of participants) participant.ris_score = null;
+    }
+    visit(query);
+    render(CompetitionPage, { data: results });
+
+    await expect.element(page.getByRole('link', { name: 'First Lifter' })).toBeVisible();
+    expect(page.getByRole('combobox', { name: 'Sort by' }).elements()).toHaveLength(0);
+    expect(page.getByRole('button', { name: 'Filters', includeHidden: true }).elements()).toEqual(
+      []
+    );
+    expect(tableRows().slice(2, 4)).toEqual([
+      ['1', 'First Lifter'],
+      ['2', 'Second Lifter'],
+    ]);
+  }
+);
+
+it('keeps the clear button when there are no filter controls', async () => {
+  const results = meet();
+  results.competition.event_code = 'P';
+  for (const { participants } of results.competition.categories) {
+    for (const participant of participants) participant.ris_score = null;
+  }
+  visit('?athlete=first');
+  render(CompetitionPage, { data: results });
+
+  await expect
+    .element(page.getByRole('button', { name: 'Clear all filters and sorting' }))
+    .toBeVisible();
+});
+
 it('ranks every lifter on one board with their sex when sorted by RIS', async () => {
   visit('?movement=ris');
   render(CompetitionPage, { data: meet() });
