@@ -19,60 +19,29 @@ export const load: PageServerLoad = async ({ url }) => {
     const page = Number(url.searchParams.get('page') ?? 1) || 1;
     const filters = readFilters(url.searchParams, RANKING_FILTERS);
 
-<<<<<<< HEAD
-    const [initialData, allEvents] = await Promise.all([
-=======
     const [initialData, matches] = await Promise.all([
->>>>>>> 25aa4646818ee2137b5bdddc78b490842494f245
       rankingsService.getGlobalRankings({
         page,
         page_size: MAIN_RANKING_PAGE_SIZE,
         movement,
         direction,
-<<<<<<< HEAD
-        ...filters,
-        q,
-      }),
-      q && isEventScoped(movement)
-        ? rankingsService
-          .getGlobalRankings({
-            page: 1,
-            page_size: 1,
-            movement: 'name',
-            direction,
-            ...filters,
-            q,
-          })
-          .catch(() => null)
-        : null,
-    ]);
-
-    const hidden = allEvents
-      ? Math.max(0, allEvents.pagination.total_items - initialData.pagination.total_items)
-      : 0;
-=======
         ...readFilters(url.searchParams, RANKING_FILTERS),
         q,
       }),
       q ? searchAthletes(q) : null,
     ]);
->>>>>>> 25aa4646818ee2137b5bdddc78b490842494f245
 
     return {
       title: SITE_NAME,
       description: SITE_DESCRIPTION,
       initialRankings: initialData.data,
       pagination: initialData.pagination,
-<<<<<<< HEAD
-      otherEventAthletes: hidden,
-=======
       otherAthletes: matches
         ? otherAthletes(
-            matches,
-            initialData.data.map((entry) => entry.athlete.slug)
-          )
+          matches,
+          initialData.data.map((entry) => entry.athlete.slug)
+        )
         : null,
->>>>>>> 25aa4646818ee2137b5bdddc78b490842494f245
     };
   } catch (error) {
     logger.error({ err: error }, 'Global rankings load failed');
